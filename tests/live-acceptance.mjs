@@ -1,16 +1,29 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const extension = fileURLToPath(new URL('../extension/', import.meta.url));
-const evidence = fileURLToPath(new URL('../output/playwright/iteration-2/', import.meta.url));
-const key = 'fixture-' + randomUUID();
-const endpoint = 'https://api.deepseek.com/chat/completions';
+const evidence = fileURLToPath(new URL('../output/playwright/v2.2/', import.meta.url));
+const modelFixtures = {
+  deepseek: {base:'https://api.deepseek.com', model:'deepseek-flash'},
+  openai: {base:'https://api.openai.com/v1', model:'gpt-5.4-mini'},
+  glm: {base:'https://open.bigmodel.cn/api/paas/v4', model:'glm-5.3-flash'},
+  relay: {base:'https://relay.example.test/compat/v1', model:'private-translation-model'},
+};
+for (const fixture of Object.values(modelFixtures)) {
+  fixture.key = 'fixture-' + randomUUID();
+  fixture.endpoint = fixture.base + '/chat/completions';
+}
+const migrationKey = 'fixture-' + randomUUID();
+const fixtureKeys = [migrationKey, ...Object.values(modelFixtures).map(fixture => fixture.key)];
+const key = modelFixtures.deepseek.key;
+let expectedRoute = 'deepseek';
 const fixture = await readFile(new URL('./fixtures/index.html', import.meta.url), 'utf8');
 const sections = 'article :is(h1,h2,p,li)';
 const many = '<!doctype html><html lang="en"><title>Queue sample</title><article>' +
@@ -25,7 +38,8 @@ const interfacePage = `<!doctype html><html lang="en"><title>Interface sample</t
     const counter = document.querySelector('#clicks');
     document.querySelector('#filters').addEventListener('click', () => counter.value = Number(counter.value) + 1);
   </script></html>`;
-const fixtures = new Map([['/', fixture], ['/many', many], ['/interface', interfacePage]]);
+const expertsPage = '<!doctype html><html lang="en"><title>Expert sample</title><article><p>Zero trust architecture requires least privilege.</p></article></html>';
+const fixtures = new Map([['/', fixture], ['/many', many], ['/interface', interfacePage], ['/experts', expertsPage]]);
 const server = createServer((request, response) => {
   const page = fixtures.get(new URL(request.url, 'http://localhost').pathname);
   if (!page) return response.writeHead(404).end();
@@ -40,6 +54,7 @@ const wireErrors = [];
 const consoleErrors = [];
 const pending = [];
 let scenario = 'success';
+let expectedExpertTerms;
 let context;
 
 async function waitFor(check, description, ms = 10000) {
@@ -56,15 +71,18 @@ async function setupInterception(route) {
   const request = route.request();
   if (new URL(request.url()).origin === origin) return route.continue();
   try {
-    assert.ok(request.url() === endpoint && request.method() === 'POST', '请求目的地或方法不符合契约');
+    const fixture = modelFixtures[expectedRoute];
+    assert.ok(request.url() === fixture.endpoint && request.method() === 'POST', '请求目的地或方法不符合契约');
     const headers = await request.allHeaders();
-    assert.ok(headers.authorization === 'Bearer ' + key, 'Bearer 鉴权不匹配');
+    assert.ok(headers.authorization === 'Bearer ' + fixture.key, '请求使用了错误的服务商 Key');
     assert.match(headers['content-type'] || '', /application\/json/);
     const body = request.postDataJSON();
-    assert.equal(body.model, 'deepseek-flash');
+    assert.equal(body.model, fixture.model);
     assert.equal(body.stream, false);
-    assert.deepEqual(body.thinking, {type:'disabled'});
-    assert.deepEqual(body.response_format, {type:'json_object'});
+    if (expectedRoute === 'deepseek') {
+      assert.deepEqual(body.thinking, {type:'disabled'});
+      assert.deepEqual(body.response_format, {type:'json_object'});
+    }
     const prompt = body.messages.find(message => message.role === 'system')?.content;
     assert.ok(typeof prompt === 'string' && /JSON/i.test(prompt));
     const input = JSON.parse(body.messages.find(message => message.role === 'user').content);
@@ -72,10 +90,15 @@ async function setupInterception(route) {
     assert.ok(Array.isArray(segments) && segments.length > 0);
     assert.equal(new Set(segments.map(segment => segment.id)).size, segments.length);
     assert.ok(segments.every(segment => typeof segment.id === 'string' && typeof segment.text === 'string'));
-    assert.ok(!JSON.stringify(body).includes(key), '请求正文含凭据');
+    const serialized = JSON.stringify(body);
+    assert.ok(fixtureKeys.every(candidate => !serialized.includes(candidate)), '请求正文含凭据');
     assert.ok(!JSON.stringify(input).includes('私有备注') && !JSON.stringify(input).includes(origin), '输入包含表单或来源地址');
+    if (scenario === 'test-connection') {
+      assert.deepEqual(segments.map(segment => segment.text), ['The connection is working.']);
+      assert.equal(input.context, undefined, '连接测试发送了网页上下文');
+    }
     const ids = segments.map(segment => segment.id);
-    const entry = {scenario, ids};
+    const entry = {scenario, ids, destination:new URL(request.url()).hostname, model:body.model};
     requests.push(entry);
     let status = 200;
     let data;
@@ -84,6 +107,14 @@ async function setupInterception(route) {
       expectedBySource.set(segment.text, text);
       return {id:segment.id, text};
     });
+    if (scenario === 'expert') {
+      assert.equal(input.context?.title, 'Expert sample', '行业专家请求遗漏网页标题');
+      assert.match(prompt, /CVE|身份验证/, '安全专家提示缺少行业规则');
+      const expected = expectedExpertTerms;
+      assert.deepEqual(Object.values(input.terminology).map(term => term.target), expected);
+      const markers = Object.keys(input.terminology);
+      parts = [{id:segments[0].id,text:markers.join('要求') + '。'}];
+    }
     if (scenario === 'partial') {
       // The first two segments belong to distinct single-segment paragraphs in this fixture.
       parts = parts.slice(1);
@@ -126,10 +157,23 @@ async function contentWorld(page, extOrigin) {
   throw new Error('未找到实际扩展内容脚本');
 }
 
+const production = JSON.parse(await readFile(join(extension,'manifest.json'),'utf8'));
+const pregranted = Object.values(modelFixtures).filter(item => item !== modelFixtures.deepseek)
+  .map(({base}) => new URL(base).origin + '/*');
+assert.ok(production.optional_host_permissions.includes('https://*/*'));
+assert.ok(pregranted.every(pattern => !production.host_permissions.includes(pattern)));
+const temporary = await mkdtemp(join(tmpdir(), 'jimmy-v22-browser-'));
+const browserExtension = join(temporary,'extension');
 try {
+  // Headless Chrome cannot click its native extension permission dialog. Grant
+  // only the three test origins in the temporary package before driving the UI.
+  await cp(extension,browserExtension,{recursive:true});
+  await writeFile(join(browserExtension,'manifest.json'),JSON.stringify({
+    ...production, host_permissions:[...production.host_permissions,...pregranted],
+  }));
   context = await chromium.launchPersistentContext('', {
     channel:'chromium', headless:true, executablePath:process.env.JIMMY_CHROMIUM_PATH || undefined,
-    args:['--disable-extensions-except=' + extension, '--load-extension=' + extension, '--no-proxy-server',
+    args:['--disable-extensions-except=' + browserExtension, '--load-extension=' + browserExtension, '--no-proxy-server',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
     viewport:{width:1160,height:900}, locale:'zh-CN',
   });
@@ -137,12 +181,12 @@ try {
   // Non-loopback DNS is disabled in this fresh profile as an independent backstop.
   await context.route(/^https?:\/\//, setupInterception);
   context.on('console', message => {
-    if (message.text().includes(key)) consoleErrors.push('控制台日志出现凭据');
+    if (fixtureKeys.some(candidate => message.text().includes(candidate))) consoleErrors.push('控制台日志出现凭据');
   });
   context.on('page', page => page.on('pageerror', () => consoleErrors.push('页面脚本错误')));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const extOrigin = new URL('/', worker.url()).href;
-  assert.deepEqual(await worker.evaluate(() => chrome.runtime.getManifest().host_permissions), ['https://api.deepseek.com/*']);
+  const send = (target, message) => target.evaluate(message => chrome.runtime.sendMessage(message),message);
   const page = await context.newPage();
   const start = () => page.getByRole('button',{name:'翻译此页'});
   const retry = () => page.getByRole('button',{name:'重试未完成'});
@@ -169,13 +213,38 @@ try {
   await demo.check();
   assert.equal(await demo.isChecked(),true);
   await waitFor(async () => (await getSettings()).provider === 'demo','演示切换未保存');
-  await options.locator('#api-key').fill(key);
-  await options.getByRole('button',{name:'保存并使用 DeepSeek'}).click();
+  const profileSelection = options.locator('#model-profile');
+  const saveModel = options.getByRole('button',{name:'保存并使用模型',exact:true});
+  const deleteModel = options.getByRole('button',{name:'删除配置',exact:true});
+  const listModels = () => send(options,{type:'getModels'});
+  async function fillModel({provider, base, model, key, name}) {
+    await options.locator('#model-name').fill(name);
+    await options.locator('#model-provider').selectOption(provider);
+    await options.locator('#model-base-url').fill(base);
+    await options.locator('#model-id').fill(model);
+    await options.locator('#api-key').fill(key);
+  }
+  async function waitForModel(name) {
+    await waitFor(async () => {
+      const current = await listModels();
+      return current.profiles.some(profile => profile.name === name && profile.id === current.activeId);
+    },'模型配置未激活');
+    const current = await listModels();
+    return current.activeId;
+  }
+  await worker.evaluate(async legacy => chrome.storage.local.set({apiKey:legacy}), migrationKey);
+  const legacy = await listModels();
+  assert.ok(legacy.profiles.some(profile => profile.id === 'legacy' && profile.provider === 'deepseek' && profile.hasKey));
+  assert.ok(fixtureKeys.every(candidate => !JSON.stringify(legacy).includes(candidate)));
+  await options.reload();
+  await profileSelection.selectOption('legacy');
+  await fillModel({...modelFixtures.deepseek, provider:'deepseek', name:'DeepSeek 浏览器验收'});
+  await saveModel.click();
   await waitFor(async () => {
     const config = await getSettings();
     return config.provider === 'deepseek' && config.hasKey && !JSON.stringify(config).includes(key);
   }, '保存凭据后未切换至官方模式或返回了密钥');
-  assert.equal(await options.locator('#api-key').inputValue(), '');
+  await waitFor(async () => await options.locator('#api-key').inputValue() === '', '保存后设置页仍显示输入的 Key');
   assert.equal(await demo.isChecked(), false);
   assert.equal(await page.evaluate(() => !!globalThis.chrome?.storage?.local), false);
   assert.equal(await inspect('(async()=>{try{return !!(await chrome.storage.local.get(null))}catch{return false}})()'), false, '内容脚本仍可读取 local 存储');
@@ -228,8 +297,8 @@ try {
       const current = await chrome.runtime.sendMessage({type:'getSettings'});
       return current.includeInterface === expected && current.provider === 'deepseek' && current.hasKey;
     },enabled), '切换范围后官方设置异常');
-    const keyRetained = await worker.evaluate(async expected => (await chrome.storage.local.get('apiKey')).apiKey === expected, key);
-    assert.ok(keyRetained, '切换范围更改了凭据');
+    const current = await listModels();
+    assert.ok(current.profiles.some(profile => profile.id === current.activeId && profile.hasKey), '切换范围更改了凭据');
     await page.bringToFront();
     await start().waitFor();
     assert.equal(requests.length, before, '切换范围触发了翻译请求');
@@ -297,9 +366,98 @@ try {
   await waitFor(async () => /超时/.test(await status()), '25 秒超时提示未出现', 30000);
   pending.shift()();
   checks.push('真实后台计时器超时后保留原文');
+  await load('/experts');
+  const popupUrl = extOrigin + 'popup.html';
+  const popup = await context.newPage();
+  await popup.goto(popupUrl);
+  const expert = popup.getByRole('combobox',{name:'翻译专家'});
+  await expert.selectOption('security');
+  await popup.getByText('已切换。回到网页点「译」应用。').waitFor();
+  await page.bringToFront();
+  scenario = 'expert';
+  expectedExpertTerms = ['零信任架构','最小权限'];
+  await start().click();
+  await page.getByText('零信任架构要求最小权限。',{exact:true}).waitFor();
   await options.bringToFront();
-  await options.getByRole('button',{name:'清除 Key'}).click();
-  await waitFor(async () => !(await options.getByRole('button',{name:'清除 Key'}).isVisible()), '设置未清除');
+  const expertsForm = options.locator('#expert-form');
+  await expertsForm.getByLabel('名称',{exact:true}).fill('编辑部术语');
+  await expertsForm.getByLabel('基础词库').selectOption('security');
+  await expertsForm.getByLabel('自定义术语').fill('least privilege = 最小特权');
+  await expertsForm.getByRole('button',{name:'保存并使用专家'}).click();
+  await options.getByText('已保存并选用专家。回到网页点「译」应用。',{exact:true}).waitFor();
+  await page.bringToFront();
+  await start().waitFor();
+  assert.equal(await page.locator('[data-jimmytranslate-translation]').count(),0);
+  expectedExpertTerms = ['零信任架构','最小特权'];
+  const beforeExpertClick = requests.length;
+  await start().click();
+  await page.getByText('零信任架构要求最小特权。',{exact:true}).waitFor();
+  assert.equal(requests.length,beforeExpertClick+1);
+  await page.screenshot({path:join(evidence,'expert.png')});
+  await options.bringToFront();
+  options.once('dialog', dialog => dialog.accept());
+  await expertsForm.getByRole('button',{name:'删除专家'}).click();
+  await options.getByText('已删除专家。',{exact:true}).waitFor();
+  await popup.reload();
+  await waitFor(async () => await expert.inputValue() === 'general', '删除启用的专家后应退回通用');
+  await popup.close();
+  checks.push('工具栏切换专家、自定义译法优先、旧译文清除、删除回到通用');
+
+  await options.bringToFront();
+  const savedModels = await listModels();
+  const deepseekId = savedModels.activeId;
+  assert.ok(deepseekId);
+  const providerIds = [deepseekId];
+  for (const route of ['openai','glm','relay']) {
+    await options.bringToFront();
+    await profileSelection.selectOption('');
+    const service = modelFixtures[route];
+    const provider = route === 'relay' ? 'openai' : route;
+    const name = '验收 ' + route;
+    await fillModel({...service, provider, name});
+    scenario = 'test-connection';
+    expectedRoute = route;
+    const beforeTest = requests.length;
+    await options.getByRole('button',{name:'测试连接',exact:true}).click();
+    await waitFor(() => requests.length === beforeTest + 1,'测试连接未发出固定短文请求');
+    await saveModel.click();
+    providerIds.push(await waitForModel(name));
+    await page.bringToFront();
+    await load('/experts');
+    scenario = 'provider-page';
+    await start().click();
+    await waitFor(async () => (await page.locator('article p').innerText()).includes('译文'), '切换模型后网页未译');
+    assert.equal(requests.at(-1).destination, new URL(service.base).hostname);
+    assert.equal(requests.at(-1).model, service.model);
+  }
+  assert.ok(fixtureKeys.every(candidate => !JSON.stringify(consoleErrors).includes(candidate)));
+  checks.push('OpenAI、DeepSeek、智谱和兼容地址从设置保存，测试连接和网页调用使用各自模型与凭据');
+
+  const modelPopup = await context.newPage();
+  await modelPopup.goto(popupUrl);
+  const modelChoice = modelPopup.getByRole('combobox',{name:'翻译模型',exact:true});
+  await waitFor(async () => await modelChoice.inputValue() === providerIds.at(-1),'工具栏未显示当前模型');
+  const beforeModelSwitch = requests.length;
+  await modelChoice.selectOption(deepseekId);
+  await waitFor(async () => (await listModels()).activeId === deepseekId,'工具栏切换模型未生效');
+  await modelPopup.close();
+  await page.bringToFront();
+  await start().waitFor();
+  assert.equal(await page.locator('[data-jimmytranslate-translation]').count(),0);
+  assert.equal(requests.length,beforeModelSwitch,'切换模型触发了翻译请求');
+  expectedRoute = 'deepseek';
+  await start().click();
+  await waitFor(async () => (await page.locator('article p').innerText()).includes('译文'), '工具栏切回 DeepSeek 后未译');
+  assert.equal(requests.at(-1).model,modelFixtures.deepseek.model);
+  checks.push('工具栏切换已保存模型，清除旧译文并等待重新点击');
+
+  await options.bringToFront();
+  for (const id of providerIds) {
+    await profileSelection.selectOption(id);
+    options.once('dialog', dialog => dialog.accept());
+    await deleteModel.click();
+    await waitFor(async () => !(await listModels()).profiles.some(profile => profile.id === id),'删除配置未生效');
+  }
   await page.bringToFront();
   await load();
   const afterClear = requests.length;
@@ -307,7 +465,10 @@ try {
   await page.getByRole('button',{name:'去设置'}).waitFor();
   assert.equal(requests.length,afterClear);
   // Query for equality inside the worker. Never return raw stored values to the report.
-  assert.equal(await worker.evaluate(async sentinel => Object.values(await chrome.storage.local.get(null)).includes(sentinel),key),false);
+  assert.equal(await worker.evaluate(async sentinels => {
+    const encoded = JSON.stringify(await chrome.storage.local.get(null));
+    return sentinels.some(value => encoded.includes(value));
+  },fixtureKeys),false);
   assert.deepEqual(wireErrors,[]);
   assert.deepEqual(consoleErrors,[]);
   checks.push('清除后无凭据和翻译请求');
@@ -316,11 +477,13 @@ try {
   const version = await worker.evaluate(() => chrome.runtime.getManifest().version);
   await writeFile(join(evidence,'live-acceptance.json'),JSON.stringify({
     version,browser,runAt:new Date().toISOString(),transport:'Chrome MV3 worker HTTPS POST intercepted locally by Playwright; non-loopback DNS disabled',
-    model:'deepseek-flash',checks,requests:requests.map(({scenario,ids}) => ({scenario,segments:ids.length})),externalNetworkCalls:0,
+    checks,requests:requests.map(({scenario,ids,destination,model}) => ({scenario,destination,model,segments:ids.length})),externalNetworkCalls:0,
+    permissionSetup:'The temporary test package pregranted the exact non-DeepSeek origins to run headlessly.',
   },null,2) + '\n');
-  console.log('PASS DeepSeek 浏览器验收 · ' + checks.length + ' 项，官方模式请求均由本机拦截');
+  console.log('PASS 多模型浏览器验收 · ' + checks.length + ' 项，官方模式请求均由本机拦截');
 } finally {
   for (const release of pending) release();
   await context?.close();
+  await rm(temporary,{recursive:true,force:true});
   await new Promise(resolve => server.close(resolve));
 }

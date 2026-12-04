@@ -23,6 +23,7 @@ function worker(initial = {}, handler = async () => completions([]), clock = {})
   const chrome = {
     runtime:{id:page.id,getURL:p=>origin+p,openOptionsPage:async()=>{},onMessage:{addListener:fn=>{listener=fn;}}},
     tabs:{query:async()=>[page.tab],sendMessage:async(id, message)=>{notices.push({id,message});}},
+    permissions:{contains:async ({origins})=>!origins[0].includes("deny.example")},
     storage:{local:{
       setAccessLevel:async ({accessLevel})=>{locked=accessLevel==='TRUSTED_CONTEXTS';},
       get:async defaults=>{assert.ok(locked,'storage read before access control');return {...defaults,...values};},
@@ -46,15 +47,15 @@ function worker(initial = {}, handler = async () => completions([]), clock = {})
 
 test('old demo profiles migrate, extension messages expose only configuration metadata', async()=>{
   const w=worker({enabled:true,preferred:'chinese'});
-  assert.deepEqual(await w.send({type:'getSettings'}),{enabled:true,provider:'demo',preferred:'chinese',hasKey:false,includeInterface:false,revision:0});
+  assert.deepEqual(await w.send({type:'getSettings'}),{enabled:true,provider:'demo',preferred:'chinese',hasKey:false,includeInterface:false,expertId:"general",revision:0});
   assert.equal((await w.send({type:'saveKey',key})).error,'config');
   const saved=await w.send({type:'saveKey',key},options);
-  assert.deepEqual(saved,{enabled:true,provider:'deepseek',preferred:'chinese',hasKey:true,includeInterface:false,revision:1});
+  assert.deepEqual(saved,{enabled:true,provider:'deepseek',preferred:'chinese',hasKey:true,includeInterface:false,expertId:"general",revision:1});
   assert.deepEqual(await w.send({type:'getSettings'}),saved);
   await w.send({type:'setEnabled',enabled:true},options);
   assert.equal((await w.send({type:'setEnabled',enabled:false},options)).hasKey,true);
   const empty=await w.send({type:'clearKey'},options);
-  assert.deepEqual(empty,{enabled:false,provider:'deepseek',preferred:'chinese',hasKey:false,includeInterface:false,revision:4});
+  assert.deepEqual(empty,{enabled:false,provider:'deepseek',preferred:'chinese',hasKey:false,includeInterface:false,expertId:"general",revision:4});
   assert(!JSON.stringify(w.values).includes(key));
   assert.equal((await w.start(4)).error,'missing-key');
   assert.equal(w.calls.length,0);
@@ -182,7 +183,7 @@ test('only the settings page can change translation scope; the preference surviv
 
   const changed = await w.send(update, options);
   assert.deepEqual(changed, {
-    enabled: true, preferred: 'chinese', provider: 'demo', hasKey: true, includeInterface: true, revision: 1
+    enabled: true, preferred: 'chinese', provider: 'demo', hasKey: true, includeInterface: true, expertId: "general", revision: 1
   });
   assert.equal(w.values.apiKey, key);
   assert.equal((await w.send(update, options)).revision, 1);
@@ -213,4 +214,71 @@ test('changing scope aborts in-flight translations and invalidates their configu
   }
   assert.equal((await w.start(1, 'stale')).error, 'changed');
   assert.equal(w.calls.length, 1);
+});
+
+test('expert terms are restored locally and changed markers cannot leak to the page', async()=>{
+  const text = 'Zero trust architecture requires least privilege.';
+  const batch = [{id:'p1',texts:[text]}];
+  let omit = false;
+  const w = worker({apiKey:key,revision:1}, async (_url, init)=>{
+    const payload = JSON.parse(JSON.parse(init.body).messages[1].content);
+    const markers = Object.keys(payload.terminology);
+    assert.deepEqual(Object.values(payload.terminology).map(term=>term.target), ['零信任架构','最小权限']);
+    assert(!payload.segments[0].text.includes('least privilege'));
+    return completions([{id:'p1.s1',text:omit ? '术语丢失。' : markers[0]+'要求'+markers[1]+'。'}]);
+  });
+  assert.equal((await w.send({type:'setExpert',id:'security'},options)).expertId,'security');
+  assert.deepEqual(await w.start(2,'ok',page,batch),{segments:[{id:'p1',texts:['零信任架构要求最小权限。']}]});
+  omit = true;
+  assert.equal((await w.start(2,'missing',page,batch)).error,'format');
+  assert.equal((await w.start(1,'old',page,batch)).error,'changed');
+});
+
+test('crypto and aerospace presets normalize hyphens and match longer whole terms', async()=>{
+  const examples = [
+    ['crypto','Proof-of-Stake: the BEST FIXED APY and total liquidity. Stakeholder.', ['权益证明','最高固定年化收益率','总流动性'],'Stakeholder'],
+    ['aerospace','The spacecraft reached a low-Earth orbit, then reported perigee.', ['航天器','近地轨道','近地点'],null],
+  ];
+  for (const [id, source, targets, preserved] of examples) {
+    const w = worker({apiKey:key,expertId:id,revision:1}, async (_url, init)=>{
+      const payload = JSON.parse(JSON.parse(init.body).messages[1].content);
+      assert.deepEqual(Object.values(payload.terminology).map(term=>term.target), targets);
+      if (preserved) assert(payload.segments[0].text.includes(preserved));
+      return completions([{id:'p1.s1',text:Object.keys(payload.terminology).join('、')}]);
+    });
+    const batch = [{id:'p1',texts:[source]}];
+    assert.deepEqual(await w.start(1,'sample',page,batch),{segments:[{id:'p1',texts:[targets.join('、')]}]});
+  }
+});
+
+test('model profiles migrate the DeepSeek key and isolate credentials by origin', async () => {
+  const w = worker({apiKey:key, revision:1});
+  const initial = await w.send({type:'getModels'}, options);
+  assert.equal(initial.activeId, 'legacy');
+  assert.equal(initial.profiles[0].model, 'deepseek-flash');
+  assert.equal(initial.profiles[0].hasKey, true);
+  assert(!JSON.stringify(initial).includes(key));
+  const draft = {name:'Relay',provider:'openai',baseUrl:'https://relay.example/v1/chat/completions/',model:'manual-id',key:''};
+  assert.equal((await w.send({type:'saveModel',id:'legacy',draft},options)).error,'missing-key');
+  assert.equal((await w.send({type:'saveModel',draft})).error,'config');
+  const saved = await w.send({type:'saveModel',draft:{...draft,key:'relay-secret'}},options);
+  assert.equal(saved.profiles.find(model => model.id === saved.activeId).baseUrl,'https://relay.example/v1');
+  assert(!JSON.stringify(saved).includes('relay-secret'));
+  assert.equal(w.values.apiKey,null);
+  assert.equal((await w.send({type:'getSettings'})).provider,'openai');
+  const switched = await w.send({type:'setModel',id:'legacy'},options);
+  assert.equal(switched.activeId,'legacy');
+  assert.equal((await w.send({type:'getSettings'})).provider,'deepseek');
+});
+
+test('connection test checks permission before sending a fixed sample without saving the draft', async () => {
+  const w = worker({}, async () => completions([{id:'probe.s1',text:'连接正常。'}]));
+  const draft = {name:'GLM',provider:'glm',baseUrl:'https://open.bigmodel.cn/api/paas/v4',model:'glm-5.3-flash',key};
+  assert.equal((await w.send({type:'testModel',draft})).error,'config');
+  assert.equal((await w.send({type:'testModel',draft:{...draft,baseUrl:'https://deny.example'}},options)).error,'permission');
+  assert.equal(w.calls.length,0);
+  assert.deepEqual(await w.send({type:'testModel',draft},options),{ok:true});
+  assert.equal(w.calls[0].url,'https://open.bigmodel.cn/api/paas/v4/chat/completions');
+  assert.equal(JSON.parse(w.calls[0].init.body).model,'glm-5.3-flash');
+  assert.equal(w.values.modelProfiles,undefined);
 });

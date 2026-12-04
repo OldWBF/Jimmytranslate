@@ -175,5 +175,46 @@ try {
   assert.equal(result.clicks,2);
   assert.ok(result.opened && result.unique && result.inlineVisible && result.same && result.restored);
   console.log('PASS opt-in navigation, footer and toolbar with interactive controls and private form exclusions');
+  const expertPage = await browser.newPage();
+  await expertPage.route('http://article.test/expert', route => route.fulfill({contentType:'text/html', body:`
+    <!doctype html><html lang="en"><title>Vault guide at https://private.test/title</title>
+    <main>
+      <article><h2>Redemption terms</h2><p>Tokens mature at quarter end.</p>
+        <p>Redeem at maturity using the <a href="https://private.test/target">private link label</a>.</p>
+        <p>Principal is settled in the underlying asset.</p>
+        <form><textarea>private field value</textarea></form>
+      </article>
+      <article><h2>Another article</h2><p>Unrelated personal information.</p></article>
+    </main></html>`}));
+  await expertPage.goto('http://article.test/expert');
+  await expertPage.evaluate(() => {
+    window.sent = [];
+    window.chrome.runtime = {
+      id:'test', onMessage:{addListener(){}},
+      sendMessage(msg) {
+        if (msg.type === 'getSettings') {
+          return Promise.resolve({provider:'glm', hasKey:true, revision:1, expertId:'crypto', enabled:true});
+        }
+        if (msg.type === 'translate') window.sent.push(msg);
+        return Promise.resolve({error:'network'});
+      },
+    };
+  });
+  for (const file of ['reading-dom.js','content.js']) {
+    await expertPage.addScriptTag({path:fileURLToPath(new URL('../extension/' + file, import.meta.url))});
+  }
+  await expertPage.getByRole('button',{name:'翻译此页'}).click();
+  await expertPage.waitForFunction(() => window.sent.length);
+  const expertRequest = await expertPage.evaluate(() => sent[0]);
+  assert.equal(expertRequest.provider,'glm');
+  assert.equal(expertRequest.context?.title,'Vault guide at');
+  assert.equal(expertRequest.context?.heading,'Redemption terms');
+  assert.match(expertRequest.context.nearby.join(' '), /Redeem at maturity/);
+  const relatedIds = expertRequest.segments.filter(segment =>
+    !segment.texts.join('').match(/Another article|Unrelated personal information/)).map(segment => segment.id);
+  assert.deepEqual(expertRequest.context.appliesTo, relatedIds);
+  assert.doesNotMatch(JSON.stringify(expertRequest.context), /private|unrelated/i);
+  await expertPage.close();
+  console.log('PASS expert context follows the selected article and omits links and field values');
   console.log('PASS page extraction, bounded serial requests, protected text, recovery of failed IDs, full restoration');
 } finally { await browser.close(); }

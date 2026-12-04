@@ -1,6 +1,23 @@
 .DS_Store
 node_modules/
 
+# Local credentials and Chrome profiles
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.[pP]12
+*.[pP][fF][xX]
+secrets/
+credentials.json
+credentials.local.json
+api-keys.json
+deepseek-key*
+.chrome-profile/
+chrome-profile/
+Local Extension Settings/
+
 # git-safe-commit: media and files >45 MiB (47185920 bytes)
 *.[aA][aA][cC]
 *.[aA][iI][fF]

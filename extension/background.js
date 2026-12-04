@@ -1,4 +1,4 @@
-importScripts("deepseek.js");
+importScripts("model-profiles.js", "expert-glossaries.js", "expert-terms.js", "deepseek.js");
 
 // Install the access boundary before every service-worker lifetime's first storage operation.
 const protectedStorage = chrome.storage.local.setAccessLevel({accessLevel: "TRUSTED_CONTEXTS"});
@@ -17,18 +17,19 @@ const phrases = new Map([
 async function readConfig() {
   await protectedStorage;
   const stored = await chrome.storage.local.get({
-    enabled: false, provider: null, preferred: "bilingual", apiKey: null, includeInterface: false, revision: 0
+    enabled: false, provider: null, preferred: "bilingual", apiKey: null, includeInterface: false, expertId: "general", customExperts: [], modelProfiles: null, activeModelId: "legacy", revision: 0
   });
   // Versions before 0.2 kept only an enabled switch for the local demo.
   return {...stored, provider: stored.provider ?? (stored.enabled ? "demo" : "deepseek")};
 }
 
 function publicSettings(config) {
-  const hasKey = Boolean(config.apiKey);
+  const profile = activeModel(config);
+  const hasKey = Boolean(profile?.key);
   return {
     enabled: config.provider === "demo" || hasKey,
-    preferred: config.preferred, provider: config.provider, hasKey,
-    includeInterface: config.includeInterface === true, revision: config.revision
+    preferred: config.preferred, provider: config.provider === "demo" ? "demo" : profile?.provider ?? "deepseek", hasKey,
+    includeInterface: config.includeInterface === true, expertId: config.expertId, revision: config.revision
   };
 }
 
@@ -42,6 +43,56 @@ async function applyConfig(message) {
   const current = await readConfig();
   let updated;
   switch (message.type) {
+    case "saveModel": {
+      const profile = readModelDraft(message.draft, message.id, current);
+      if (profile.error) return profile;
+      if (!(await hasModelPermission(profile))) return {error:"permission"};
+      const profiles = modelProfiles(current);
+      if (!message.id && profiles.length >= 30) return {error:"model"};
+      const modelProfilesUpdate = message.id ? profiles.map(entry => entry.id === profile.id ? profile : entry) :
+        [...profiles.filter(entry => entry.id !== "legacy" || entry.key), profile];
+      updated = {modelProfiles:modelProfilesUpdate, activeModelId:profile.id, apiKey:null, provider:"deepseek", enabled:false};
+      break;
+    }
+    case "deleteModel": {
+      const profiles = modelProfiles(current);
+      if (!profiles.some(profile => profile.id === message.id)) return {error:"model"};
+      const remaining = profiles.filter(profile => profile.id !== message.id);
+      updated = {modelProfiles:remaining, apiKey:null};
+      if (current.activeModelId === message.id) updated.activeModelId = remaining[0]?.id ?? null;
+      break;
+    }
+    case "setModel": {
+      const profile = modelProfiles(current).find(entry => entry.id === message.id);
+      if (!profile) return {error:"model"};
+      updated = {activeModelId:profile.id, provider:"deepseek", enabled:false};
+      break;
+    }
+    case "setExpert":
+      if (typeof message.id !== "string" ||
+          !(Object.hasOwn(expertNames, message.id) || current.customExperts.some(expert => expert.id === message.id))) {
+        return {error: "expert"};
+      }
+      updated = {expertId: message.id};
+      break;
+    case "saveExpert": {
+      const draft = readExpertDraft(message.draft);
+      const existing = current.customExperts.find(expert => expert.id === message.id);
+      if (!draft || (message.id && !existing) || (!existing && current.customExperts.length >= maxCustomExperts)) {
+        return {error: "expert"};
+      }
+      const expert = {...draft, id: existing?.id ?? ("custom-" + (current.revision + 1))};
+      const customExperts = existing ? current.customExperts.map(item => item.id === expert.id ? expert : item) :
+        [...current.customExperts, expert];
+      updated = {customExperts, expertId: expert.id};
+      break;
+    }
+    case "deleteExpert": {
+      if (!current.customExperts.some(expert => expert.id === message.id)) return {error:"expert"};
+      updated = {customExperts:current.customExperts.filter(expert => expert.id !== message.id)};
+      if (current.expertId === message.id) updated.expertId = "general";
+      break;
+    }
     case "setIncludeInterface":
       if (typeof message.enabled !== "boolean") return {error: "config"};
       updated = {includeInterface: message.enabled};
@@ -62,12 +113,14 @@ async function applyConfig(message) {
     default:
       return {error: "config"};
   }
-  if (Object.entries(updated).every(([field, value]) => current[field] === value)) return publicSettings(current);
+  const modelChange = ["saveModel","deleteModel","setModel"].includes(message.type);
+  const describe = modelChange ? publicModels : publicSettings;
+  if (Object.entries(updated).every(([field, value]) => current[field] === value)) return describe(current);
   updated.revision = current.revision + 1;
   await chrome.storage.local.set(updated);
   for (const job of active.values()) abortJob(job, "changed");
   void notifyTabs(updated.revision).catch(() => {});
-  return publicSettings({...current, ...updated});
+  return describe({...current, ...updated});
 }
 
 function changeConfig(message) {
@@ -115,12 +168,15 @@ async function perform(job, message) {
   await configurationWrite;
   const config = await readConfig();
   if (job.reason) return {error: job.reason};
-  if (message.provider !== config.provider || message.revision !== config.revision) return {error: "changed"};
+  if (message.provider !== publicSettings(config).provider || message.revision !== config.revision) return {error: "changed"};
   if (config.provider === "demo") return simulate(message.segments);
-  if (!config.apiKey) return {error: "missing-key"};
+  const profile = activeModel(config);
+  if (!profile?.key) return {error:"missing-key"};
+  if (!(await hasModelPermission(profile))) return {error:"permission"};
+  if (job.reason) return {error:job.reason};
   const timeout = setTimeout(() => abortJob(job, "timeout"), timeBudgetMs);
   try {
-    const result = await requestDeepSeek(message.segments, config.apiKey, job.controller.signal);
+    const result = await requestTranslation(message.segments, profile, job.controller.signal, selectExpert(config), message.context);
     return job.reason ? {error: job.reason} : result;
   } finally {
     clearTimeout(timeout);
@@ -136,7 +192,7 @@ function retire(scope, runId) {
 
 function startTranslation(scope, message) {
   if (typeof message.runId !== "string" || !message.runId.length || message.runId.length > 128 ||
-      !Number.isSafeInteger(message.revision) || !["demo", "deepseek"].includes(message.provider)) {
+      !Number.isSafeInteger(message.revision) || !(message.provider === "demo" || Object.hasOwn(modelCatalog, message.provider))) {
     return {error: "config"};
   }
   if (retired.get(JSON.stringify([scope, message.runId])) > Date.now()) return {error: "cancelled"};
@@ -159,13 +215,62 @@ function startTranslation(scope, message) {
   return job.promise;
 }
 
+async function testModel(message) {
+  await configurationWrite;
+  const profile = readModelDraft(message.draft, message.id, await readConfig());
+  if (profile.error) return profile;
+  if (!(await hasModelPermission(profile))) return {error:"permission"};
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeBudgetMs);
+  try {
+    const result = await requestTranslation([{id:"probe",texts:["The connection is working."]}], profile,
+      controller.signal, {id:"general", entries:[],style:""});
+    if (controller.signal.aborted) return {error:"timeout"};
+    return result.error ? result : {ok:true};
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function handle(message, sender) {
   const topPage = sender.frameId === 0 && sender.tab?.id != null && /^https?:\/\//.test(sender.url || "");
   const scope = JSON.stringify([sender.tab?.id, sender.documentId ?? sender.url]);
+  const isOptions = sender.url === chrome.runtime.getURL("options.html");
+  const isPopup = sender.url === chrome.runtime.getURL("popup.html");
   switch (message.type) {
     case "getSettings":
       await configurationWrite;
       return publicSettings(await readConfig());
+    case "getModels":
+      if (isOptions || isPopup) {
+        await configurationWrite;
+        return publicModels(await readConfig());
+      }
+      break;
+    case "setModel":
+      if (isOptions || isPopup) return changeConfig(message);
+      break;
+    case "saveModel": case "deleteModel":
+      if (isOptions) return changeConfig(message);
+      break;
+    case "testModel":
+      if (isOptions) return testModel(message);
+      break;
+    case "getExperts": {
+      const editing = sender.url === chrome.runtime.getURL("options.html");
+      if (!editing && sender.url !== chrome.runtime.getURL("popup.html")) break;
+      await configurationWrite;
+      const config = await readConfig();
+      const builtins = Object.entries(expertNames).map(([id,name]) => ({id,name}));
+      const custom = config.customExperts.map(({id,name,base,glossary,style}) =>
+        editing ? {id,name,base,glossary,style} : {id,name});
+      return {id:config.expertId, builtins, custom};
+    }
+    case "setExpert":
+      if (sender.url === chrome.runtime.getURL("options.html") ||
+          sender.url === chrome.runtime.getURL("popup.html")) return changeConfig(message);
+      break;
+    case "saveExpert": case "deleteExpert":
     case "setEnabled": case "saveKey": case "clearKey": case "setIncludeInterface":
       if (sender.url === chrome.runtime.getURL("options.html")) return changeConfig(message);
       break;

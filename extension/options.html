@@ -6,23 +6,64 @@
   <title>翻译设置 · jimmytranslate</title>
   <link rel="stylesheet" href="ui.css">
   <script defer src="options.js"></script>
+  <script defer src="model-options.js"></script>
+  <script defer src="expert-options.js"></script>
 </head>
 <body class="settings">
   <main>
     <header class="masthead"><span class="mark" aria-hidden="true">译</span><strong>jimmytranslate</strong></header>
     <h1>翻译设置</h1>
-    <section class="panel" aria-labelledby="deepseek-title">
-      <h2 id="deepseek-title">DeepSeek 官方翻译</h2>
-      <p class="explanation">点击网页上的「译」后，扩展会把待译正文发送到 api.deepseek.com。费用由你的 DeepSeek 账户承担。</p>
-      <form id="key-form">
-        <label for="api-key">API Key</label>
-        <input id="api-key" type="password" maxlength="512" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="输入你的 DeepSeek API Key" aria-describedby="key-note" disabled>
-        <p id="key-note" class="footnote">Key 保存在此 Chrome 配置中，保存后不会回显。</p>
+    <section class="panel" aria-labelledby="models-heading">
+      <h2 id="models-heading">翻译模型</h2>
+      <p class="explanation">网页正文会发送到你所选模型的服务地址。API Key 保存在当前 Chrome 配置中。</p>
+      <form id="model-form">
+        <fieldset id="model-fields" disabled>
+          <label for="model-profile">编辑模型配置</label>
+          <select id="model-profile"><option value="">添加模型</option></select>
+          <label for="model-name">配置名称</label>
+          <input id="model-name" type="text" maxlength="64" required placeholder="例如 DeepSeek 日常">
+          <label for="model-provider">服务商</label>
+          <select id="model-provider" required></select>
+          <label for="model-base-url">Base URL</label>
+          <input id="model-base-url" type="url" required spellcheck="false" aria-describedby="model-destination">
+          <p id="model-destination" class="footnote">请求将发送到 <strong id="model-host"></strong></p>
+          <label for="model-preset">模型预设</label>
+          <select id="model-preset"></select>
+          <label for="model-id">模型 ID</label>
+          <input id="model-id" type="text" maxlength="128" required spellcheck="false">
+          <label for="api-key">API Key</label>
+          <input id="api-key" type="password" maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="key-note">
+          <p id="key-note" class="footnote"></p>
+          <div class="key-actions">
+            <button type="submit" class="primary">保存并使用模型</button>
+            <button id="test-model" type="button" aria-describedby="model-test-note">测试连接</button>
+            <button id="delete-model" type="button" hidden>删除配置</button>
+          </div>
+          <p id="model-test-note" class="footnote">测试发送一条固定示例，可能产生少量费用。</p>
+        </fieldset>
+      </form>
+      <p id="model-feedback" role="status"></p>
+    </section>
+    <section class="panel" aria-labelledby="expert-heading">
+      <h2 id="expert-heading">自定义翻译专家</h2>
+      <form id="expert-form">
+        <label for="expert-profile">编辑专家</label>
+        <select id="expert-profile" disabled><option value="">新建专家</option></select>
+        <label for="expert-name">名称</label>
+        <input id="expert-name" maxlength="32" required>
+        <label for="expert-base">基础词库</label>
+        <select id="expert-base"></select>
+        <label for="expert-glossary">自定义术语</label>
+        <textarea id="expert-glossary" rows="5" maxlength="12000" placeholder="least privilege = 最小特权" aria-describedby="glossary-hint"></textarea>
+        <p id="glossary-hint" class="footnote">每行填写一个「英文 = 中文」。同一术语优先使用你的译法。</p>
+        <label for="expert-style">译风偏好</label>
+        <textarea id="expert-style" rows="2" maxlength="500" placeholder="首次出现的缩写保留英文"></textarea>
         <div class="key-actions">
-          <button id="save-key" class="primary" type="submit" disabled>保存并使用 DeepSeek</button>
-          <button id="clear-key" type="button" hidden>清除 Key</button>
+          <button class="primary" type="submit" disabled>保存并使用专家</button>
+          <button id="delete-expert" type="button" hidden>删除专家</button>
         </div>
       </form>
+      <p id="expert-feedback" role="status"></p>
     </section>
     <section class="panel" aria-labelledby="range-heading">
       <h2 id="range-heading">翻译范围</h2>
@@ -37,7 +78,7 @@
         <span>启用本地演示</span>
         <input id="enabled" type="checkbox" disabled aria-describedby="description">
       </label>
-      <p id="description">使用六段预置译文练习切换和还原。演示期间不会调用 DeepSeek。</p>
+      <p id="description">使用六段预置译文练习切换和还原。演示期间使用本机译文。</p>
       <a class="sample-link" href="http://127.0.0.1:41735/" target="_blank" rel="noopener">打开本机样例页 <span aria-hidden="true">↗</span></a>
     </section>
     <p id="feedback" role="status" aria-live="polite"></p>

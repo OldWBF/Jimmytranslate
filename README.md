@@ -1,16 +1,35 @@
 # jimmytranslate
 
-类似沉浸式翻译的插件，可以自定义自己的API Token。然后放到自己的Chrome浏览器里面，做到沉浸式翻译。
+**0.4.0 · 行业专家翻译与自定义模型。** 网页上点击「译」可逐段查看英中对照，再点一次可恢复原文。工具栏支持英中对照、仅中文、仅英文三种显示方式。
 
-**0.2.1 · DeepSeek 英译中。** 在普通桌面 Chrome 的英文网页上点击「译」，按段对照英文和简体中文。再次点击恢复原文。工具栏支持英中对照、仅中文、仅英文三种显示方式。
+## 三步安装
 
-## 从第一轮升级并翻译第一段
+1. 下载并解压安装包。把解压出来的文件夹放到一个以后不会移动的位置。安装只需要桌面版 Chrome。[下载 jimmytranslate 0.4.0](https://github.com/OldWBF/Jimmytranslate/releases/download/v0.4.0/jimmytranslate-0.4.0.zip)
+2. 在 Chrome 地址栏输入 `chrome://extensions`。打开右上角的「开发者模式」，点「加载未打包的扩展程序」，选择解压后 **直接包含 `manifest.json`** 的 `extension` 文件夹。
+3. 从 Chrome 工具栏的拼图菜单打开 **jimmytranslate → 设置**，保存自己的模型配置。刷新英文网页后点右侧「译」。再点一次可恢复原文。
 
-1. 在安装过 jimmytranslate 的 Chrome 打开 `chrome://extensions`。找到 **jimmytranslate** 卡片，点卡片上的圆形箭头「重新加载」，确认版本为 **0.2.1**。如果 Chrome 提示新增官方域名访问权限，按提示启用。刷新已打开的英文网页。
-2. 打开 Chrome 工具栏的 jimmytranslate，点「设置」。输入个人 DeepSeek 官方 API Key，点 **保存并使用 DeepSeek**。已开启本地演示的旧配置会在这一步切换为官方翻译。Key 留在当前 Chrome 配置里，保存不产生模型调用。[DeepSeek API Keys](https://platform.deepseek.com/api_keys)
-3. 在同一个 Chrome 打开 [Example Domain](https://example.com/)，点右侧「译」。英文下方应出现对应的中文。切换工具栏的「仅中文」，再点球还原。已完成的段落在同一页复用。
+**已安装的用户**可以把新包内 `extension` 的文件更新到原安装目录，再到扩展管理页点「重新加载」。用同一个目录有助于保留原来的浏览器配置和 Key。若使用 Git，也可以下载仓库源码并加载其中的 `extension`。
 
-首次安装可在 `chrome://extensions` 打开「开发者模式」，点「加载未打包的扩展程序」，选择本项目的 **`extension/`** 文件夹。目录里直接放着 `manifest.json`。个人本地加载无需构建或购买证书。
+## 配置与切换模型
+
+1. 打开扩展「设置」，在「模型配置」中选择 OpenAI、DeepSeek 或智谱 GLM。已有 DeepSeek Key 可直接用在迁移的 DeepSeek 配置。
+2. 选择官方预设或填写模型 ID、Base URL 和该服务的 API Key。可以为同一家服务商添加多份配置。
+3. 点击「测试连接」可用固定英文样句验证地址、模型和凭据，服务商可能为此计费。保存后，在工具栏从「翻译模型」切换配置。
+4. 从「翻译专家」独立选择行业规则，返回网页点击「译」。
+
+| 服务商 | 默认 Base URL | 模型预设 |
+| --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-5.4-mini`、`gpt-6.2-sol`、`gpt-6.2-astra` |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-flash`、`deepseek-v4-pro` |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-5.3-flash`、`glm-5.3`、`glm-5.4` |
+
+可以填写支持 Chat Completions 的 HTTPS 中转站地址和该站分配的模型 ID。Chrome 会要求授权对应的域名。更换地址到不同域名时，为新地址填写对应的 Key。真实可用的模型受服务商权限、地区和账户配额影响。
+
+## 行业专家
+
+从工具栏的「翻译专家」选择通用、网络安全、加密货币或航天科技，然后返回网页点「译」。切换模型或专家会清除页面上的旧译文。专家模式会把当前批次命中的术语和少量相关网页原文一起发给所选模型。行业规则帮助模型判断词表之外的译法。
+
+在扩展设置的「自定义翻译专家」可选择一个基础词库，并用每行「英文 = 中文」填写自己的译法。同一术语优先使用你的译法。[内置词表与资料来源](docs/expert-glossaries.md)
 
 ## 翻译范围
 
@@ -18,9 +37,9 @@
 
 ## 请求和费用
 
-扩展后台通过 HTTPS 直连 DeepSeek 官方接口，使用 `deepseek-flash`。点击悬浮球或在菜单主动选用译文显示方式后才发送待译文本。费用由个人 DeepSeek 账户承担。翻译过程中切回原文会停止后续批次并尝试取消在途请求，已送达官方接口的请求可能计费。[DeepSeek 模型与计费](https://api-docs.deepseek.com/quick_start/pricing)
+扩展后台通过 HTTPS 向当前配置显示的域名发送翻译请求。点击悬浮球或在菜单主动选用译文显示方式后才发送网页文本。费用记在该配置对应的服务账户。翻译过程中切回原文会停止后续批次并尝试取消在途请求，已送达官方接口的请求可能计费。[DeepSeek 模型与计费](https://api-docs.deepseek.com/quick_start/pricing)
 
-只有可信扩展页面和后台可访问本机凭据。设置显示配置状态，支持替换与清除。网页正文、凭据和译文均不写入项目日志。关闭本地演示可恢复使用已保存的官方 Key。
+只有可信扩展页面和后台可访问本机凭据。设置显示配置状态，支持替换与清除。网页正文、凭据和译文均不写入项目日志。关闭本地演示可恢复使用已保存的模型配置。
 
 网络错误、限流、账户余额不足或无效 Key 会在页面给出提示。失败段保持原文。处理提示所指的问题后，使用「重试未完成」继续；变更凭据后回到网页，再点「译」启动新一轮。
 

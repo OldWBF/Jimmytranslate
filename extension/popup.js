@@ -63,3 +63,68 @@ async function open() {
 
 window.addEventListener("pagehide", () => clearInterval(timer));
 open();
+
+const expertSelect = document.querySelector('#expert');
+const expertStatus = document.querySelector('#expert-status');
+
+async function loadExperts() {
+  const experts = await chrome.runtime.sendMessage({type:'getExperts'});
+  if (!experts?.builtins) throw new Error('experts');
+  expertSelect.replaceChildren(...[...experts.builtins, ...experts.custom].map(({id, name}) => new Option(name, id)));
+  expertSelect.value = experts.id;
+  expertSelect.disabled = false;
+}
+
+expertSelect.addEventListener('change', async () => {
+  expertSelect.disabled = true;
+  try {
+    const settings = await chrome.runtime.sendMessage({type:'setExpert', id:expertSelect.value});
+    if (settings?.error || !settings?.expertId) throw new Error('expert');
+    expertStatus.textContent = settings.provider === 'demo' ? '已保存。使用在线模型翻译时应用。' : '已切换。回到网页点「译」应用。';
+  } catch {
+    expertStatus.textContent = '无法切换专家，请重开菜单后重试。';
+    await loadExperts().catch(() => {});
+  } finally {
+    expertSelect.disabled = false;
+  }
+});
+void loadExperts().catch(() => {expertStatus.textContent = '无法读取专家设置。';});
+
+const modelSelect = document.querySelector('#translation-model');
+const modelStatus = document.querySelector('#model-status');
+
+function renderModels(config) {
+  if (!config?.profiles) throw new Error('models');
+  const selection = config.profiles.map(({id, name, model, baseUrl, hasKey}) => {
+    const option = new Option(name, id);
+    option.title = model + ' · ' + new URL(baseUrl).host;
+    option.disabled = !hasKey;
+    return option;
+  });
+  const active = config.profiles.find(item => item.id === config.activeId);
+  if (!active?.hasKey) {
+    const placeholder = new Option('请在设置中配置模型', '');
+    placeholder.disabled = true;
+    selection.unshift(placeholder);
+  }
+  modelSelect.replaceChildren(...selection);
+  modelSelect.value = active?.hasKey ? active.id : '';
+  modelSelect.disabled = !config.profiles.some(item => item.hasKey);
+}
+
+async function loadModels() {
+  renderModels(await chrome.runtime.sendMessage({type:'getModels'}));
+}
+
+modelSelect.addEventListener('change', async () => {
+  modelSelect.disabled = true;
+  try {
+    const config = await chrome.runtime.sendMessage({type:'setModel', id:modelSelect.value});
+    renderModels(config);
+    modelStatus.textContent = '已切换模型。回到网页点「译」应用。';
+  } catch {
+    modelStatus.textContent = '无法切换模型，请在设置中检查模型配置。';
+    await loadModels().catch(() => {});
+  }
+});
+void loadModels().catch(() => {modelStatus.textContent = '无法读取模型配置。';});

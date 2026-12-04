@@ -7,6 +7,7 @@
   let scope = null;
   let mode = 'original';
   let provider = 'deepseek';
+  let expertId = 'general';
   let revision = null;
   let starting = false;
   let requests = 0;
@@ -17,10 +18,10 @@
   let hideTimer;
   const documentId = [...crypto.getRandomValues(new Uint32Array(2))].join('-');
   const errors = {
-    'missing-key':'请先在设置中填写 DeepSeek API Key',
-    auth:'DeepSeek API Key 无效，请在设置中修改',
-    balance:'DeepSeek 账户余额不足，请检查余额',
-    'rate-limit':'DeepSeek 请求已触发限流，请稍后重试',
+    'missing-key':'请先在设置中填写所选模型的 API Key',
+    auth:'模型服务拒绝了请求，请检查设置中的 API Key 和模型访问权限',
+    balance:'模型服务余额不足，请检查账户余额',
+    'rate-limit':'模型服务已触发限流，请稍后重试',
     network:'网络连接失败，请检查网络后重试',
     timeout:'翻译请求超时，请稍后重试',
     service:'翻译服务暂不可用，请稍后重试',
@@ -29,6 +30,7 @@
     cancelled:'翻译已取消，未完成的段落已保留原文',
     changed:'翻译配置已更新，请重新点球',
     disabled:'请先启用本地演示',
+    permission:'所选模型缺少访问权限，请在设置中授权',
   };
 
   const host = document.createElement('jimmytranslate-controls');
@@ -155,6 +157,49 @@
     }
   }
 
+  function cleanContext(text, limit) {
+    return text.replace(/(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>]+|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|\b(?:[a-z\d-]+\.)+[a-z]{2,}(?:\/[^\s<>]*)?/gi, ' ')
+      .replace(/\s+/g, ' ').trim().slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  }
+
+  function buildContextIndex() {
+    const groups = new Map();
+    const positions = new Map();
+    const bodyRecords = records.filter(record => !record.interfaceText && record.element.isConnected);
+    bodyRecords.sort((a, b) => a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    for (const record of bodyRecords) {
+      const section = record.element.closest('article,[role=article],main,[role=main]') ?? scope;
+      let group = groups.get(section);
+      if (!group) groups.set(section, group = {records:[], heading:'', headingRecord:null});
+      const heading = record.element.matches('h1,h2,h3,h4,h5,h6,[role=heading]');
+      const original = record.rows.filter(row => row.node.parentElement &&
+        !row.node.parentElement.closest('a,[role=link],button,[role=button],form,[contenteditable]'))
+        .flatMap(row => row.parts.filter(part => !part.local).map(part => part.text)).join(' ');
+      const text = cleanContext(original, heading ? 120 : 180);
+      if (heading) {
+        group.heading = text;
+        group.headingRecord = record;
+      }
+      positions.set(record, {group, index:group.records.length, heading:group.heading, headingRecord:group.headingRecord});
+      group.records.push(heading ? '' : text);
+    }
+    const title = cleanContext(document.title, 120);
+    return batch => {
+      const positionsInBatch = batch.map(unit => positions.get(unit.record));
+      const firstText = positionsInBatch.find(position => position?.group.records[position.index]);
+      const first = firstText ?? positionsInBatch.find(Boolean);
+      if (!first) return title ? {title} : undefined;
+      const {group,index,heading} = first;
+      const nearby = [group.records[index - 1], group.records[index + 1]].filter(Boolean);
+      const appliesTo = batch.filter((_unit, i) => {
+        const position = positionsInBatch[i];
+        return position?.group === group && position.headingRecord === first.headingRecord;
+      }).map(unit => unit.id);
+      if (!title && !heading && !nearby.length) return undefined;
+      return {title,heading,nearby,appliesTo};
+    };
+  }
+
   async function translate() {
     const token = ++generation;
     const runId = documentId + '-' + token;
@@ -163,14 +208,17 @@
     let failure = null;
     let retryAfterSeconds;
     try {
+      const expertContext = provider !== 'demo' && expertId !== 'general' ? buildContextIndex() : null;
       for (const group of jimmyReading.batches(records, provider === 'demo' ? 2 : 8)) {
         checkDocument();
         if (generation !== token) return;
         const batch = group.filter(unit => jimmyReading.matches(unit.record));
         if (!batch.length) continue;
         ++requests;
+        const context = expertContext?.(batch);
         const response = await chrome.runtime.sendMessage({
           type:'translate', provider, revision, runId,
+          ...(context ? {context} : {}),
           segments: batch.map(unit => ({id:unit.id, texts:unit.parts.map(part => part.text)})),
         });
         checkDocument();
@@ -195,7 +243,7 @@
       return;
     }
     if (failure) {
-      const configure = ['missing-key','auth','disabled','config'].includes(failure);
+      const configure = ['missing-key','auth','disabled','config','permission'].includes(failure);
       const wait = failure === 'rate-limit' && Number.isSafeInteger(retryAfterSeconds)
         ? '（建议等待 ' + retryAfterSeconds + ' 秒）' : '';
       report((errors[failure] || errors.service) + wait, {configure, retryable:true});
@@ -215,6 +263,7 @@
       requests = 0;
     }
     provider = currentProvider;
+    expertId = config.expertId ?? 'general';
     revision = currentRevision;
   }
 

@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
 const extension = fileURLToPath(new URL('../extension/', import.meta.url));
-const evidence = fileURLToPath(new URL('../output/playwright/iteration-2/demo/', import.meta.url));
+const evidence = fileURLToPath(new URL('../output/playwright/v2.2/demo/', import.meta.url));
 assert.ok(existsSync(join(extension, 'manifest.json')), 'A01: 可直接安装的目录缺少 manifest.json');
 const fixture = await readFile(new URL('./fixtures/index.html', import.meta.url));
 const server = createServer((request, response) => {
