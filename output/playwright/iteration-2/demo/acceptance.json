@@ -1,0 +1,110 @@
+{
+  "extensionVersion": "0.2.0",
+  "browser": "Chrome/148.0.7778.96",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36",
+  "runAt": "2026-12-04T07:40:46.871Z",
+  "profile": "fresh temporary profile",
+  "popup": "chrome.action.openPopup, native toolbar target, CDP mouse input",
+  "checks": [
+    "A01 local install and demo setting",
+    "A02 six bilingual blocks",
+    "A03 three modes and zero new calls on cache hits",
+    "A04 confirmed late response after restore"
+  ],
+  "fullRead": [
+    {
+      "phase": "sent",
+      "ids": [
+        "p1.u1",
+        "p2.u1"
+      ],
+      "at": 251
+    },
+    {
+      "phase": "returned",
+      "ids": [
+        "p1.u1",
+        "p2.u1"
+      ],
+      "returnedSegments": 2,
+      "at": 1947
+    },
+    {
+      "phase": "sent",
+      "ids": [
+        "p3.u1",
+        "p4.u1"
+      ],
+      "at": 1954
+    },
+    {
+      "phase": "returned",
+      "ids": [
+        "p3.u1",
+        "p4.u1"
+      ],
+      "returnedSegments": 2,
+      "at": 3648
+    },
+    {
+      "phase": "sent",
+      "ids": [
+        "p5.u1",
+        "p6.u1"
+      ],
+      "at": 3651
+    },
+    {
+      "phase": "returned",
+      "ids": [
+        "p5.u1",
+        "p6.u1"
+      ],
+      "returnedSegments": 2,
+      "at": 5349
+    }
+  ],
+  "withdrawal": {
+    "events": [
+      {
+        "phase": "sent",
+        "ids": [
+          "p1.u1",
+          "p2.u1"
+        ],
+        "at": 84
+      },
+      {
+        "phase": "returned",
+        "ids": [
+          "p1.u1",
+          "p2.u1"
+        ],
+        "returnedSegments": 2,
+        "at": 1776
+      },
+      {
+        "phase": "sent",
+        "ids": [
+          "p3.u1",
+          "p4.u1"
+        ],
+        "at": 1780
+      },
+      {
+        "phase": "returned",
+        "ids": [
+          "p3.u1",
+          "p4.u1"
+        ],
+        "returnedSegments": 2,
+        "at": 3480
+      }
+    ],
+    "originalRestoredAt": 1834,
+    "originalRestored": true,
+    "restoredBlocks": 6
+  },
+  "offsiteRequests": [],
+  "pageErrors": []
+}

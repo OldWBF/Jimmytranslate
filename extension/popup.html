@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>本页显示 · jimmytranslate</title>
+  <link rel="stylesheet" href="ui.css">
+  <script defer src="popup.js"></script>
+</head>
+<body class="popup">
+  <main>
+    <header class="masthead">
+      <span class="mark" aria-hidden="true">译</span><strong>jimmytranslate</strong>
+      <button id="settings" type="button">设置</button>
+    </header>
+    <fieldset id="modes" disabled>
+      <legend>本页显示</legend>
+      <label><input type="radio" name="mode" value="bilingual">英中对照</label>
+      <label><input type="radio" name="mode" value="chinese">仅中文</label>
+      <label><input type="radio" name="mode" value="original">仅英文（原文）</label>
+    </fieldset>
+    <footer><span id="request-label">本页翻译批次</span><span><b id="requests">0</b> 次</span></footer>
+    <p id="feedback" aria-live="polite"></p>
+  </main>
+</body>
+</html>

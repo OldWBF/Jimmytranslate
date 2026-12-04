@@ -1,0 +1,62 @@
+{
+  "version": "0.2.0",
+  "browser": "Chrome/148.0.7778.96",
+  "runAt": "2026-12-04T07:41:15.013Z",
+  "transport": "Chrome MV3 worker HTTPS POST intercepted locally by Playwright; non-loopback DNS disabled",
+  "model": "deepseek-flash",
+  "checks": [
+    "首次配置、旧演示迁移、保存后切到官方服务、内容脚本存储隔离",
+    "当前官方模型、鉴权、结构化 ID、乱序结果、还原",
+    "缺项与重复 ID 均保留原文，只重试失败范围",
+    "unauthorized",
+    "balance",
+    "limited",
+    "truncated",
+    "在途还原和整页导航均作废旧任务，未继续排队",
+    "真实后台计时器超时后保留原文",
+    "清除后无凭据和翻译请求"
+  ],
+  "requests": [
+    {
+      "scenario": "success",
+      "segments": 8
+    },
+    {
+      "scenario": "partial",
+      "segments": 8
+    },
+    {
+      "scenario": "retry",
+      "segments": 2
+    },
+    {
+      "scenario": "unauthorized",
+      "segments": 8
+    },
+    {
+      "scenario": "balance",
+      "segments": 8
+    },
+    {
+      "scenario": "limited",
+      "segments": 8
+    },
+    {
+      "scenario": "truncated",
+      "segments": 8
+    },
+    {
+      "scenario": "hold",
+      "segments": 8
+    },
+    {
+      "scenario": "hold",
+      "segments": 8
+    },
+    {
+      "scenario": "timeout",
+      "segments": 8
+    }
+  ],
+  "externalNetworkCalls": 0
+}

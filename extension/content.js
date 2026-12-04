@@ -1,0 +1,318 @@
+(() => {
+  'use strict';
+  if (window !== window.top || document.contentType !== 'text/html') return;
+
+  let cache = new WeakMap();
+  let records = [];
+  let scope = null;
+  let mode = 'original';
+  let provider = 'deepseek';
+  let revision = null;
+  let starting = false;
+  let requests = 0;
+  let generation = 0;
+  let address = route();
+  let status = '正在显示原文';
+  let activeRun = null;
+  let hideTimer;
+  const documentId = [...crypto.getRandomValues(new Uint32Array(2))].join('-');
+  const errors = {
+    'missing-key':'请先在设置中填写 DeepSeek API Key',
+    auth:'DeepSeek API Key 无效，请在设置中修改',
+    balance:'DeepSeek 账户余额不足，请检查余额',
+    'rate-limit':'DeepSeek 请求已触发限流，请稍后重试',
+    network:'网络连接失败，请检查网络后重试',
+    timeout:'翻译请求超时，请稍后重试',
+    service:'翻译服务暂不可用，请稍后重试',
+    config:'模型或请求配置有误，请检查扩展版本或服务配置',
+    format:'返回的译文格式异常，未完成的段落已保留原文',
+    cancelled:'翻译已取消，未完成的段落已保留原文',
+    changed:'翻译配置已更新，请重新点球',
+    disabled:'请先启用本地演示',
+  };
+
+  const host = document.createElement('jimmytranslate-controls');
+  host.style.cssText = 'all:initial!important;position:fixed!important;right:16px!important;top:44%!important;z-index:2147483647!important;';
+  const shadow = host.attachShadow({mode: 'open'});
+  const styles = new CSSStyleSheet();
+  styles.replaceSync(`
+    .controls {display:flex;align-items:center;gap:8px;font:14px/1.5 "Inter","PingFang SC",system-ui,sans-serif}
+    button {font:inherit;cursor:pointer}
+    button:focus-visible {outline:3px solid #ee9a38;outline-offset:3px}
+    .ball {border:1px solid #c1e9d8;border-radius:50%;width:46px;height:46px;display:grid;place-items:center;
+      background:#185943;color:white;box-shadow:0 3px 12px #163c362b;font-size:20px;font-weight:650}
+    .ball:hover {background:#0b4533}
+    .notice {display:flex;align-items:center;gap:8px;max-width:min(65vw,330px);border:1px solid #cbd9d1;border-radius:10px;
+      padding:7px 12px;color:#173c31;background:#fff;box-shadow:0 2px 9px #163c3617}
+    .settings {white-space:nowrap;color:#15563e;border:0;border-bottom:1px solid currentColor;background:none;padding:0}
+    [hidden] {display:none!important}
+  `);
+  shadow.adoptedStyleSheets = [styles];
+  const controls = document.createElement('div');
+  controls.className = 'controls';
+  const notice = document.createElement('div');
+  notice.className = 'notice';
+  notice.hidden = true;
+  const message = document.createElement('span');
+  message.setAttribute('role', 'status');
+  const settings = document.createElement('button');
+  settings.type = 'button';
+  settings.className = 'settings';
+  settings.textContent = '去设置';
+  settings.hidden = true;
+  const ball = document.createElement('button');
+  ball.type = 'button';
+  ball.className = 'ball';
+  ball.textContent = '译';
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'settings';
+  retry.textContent = '重试未完成';
+  retry.hidden = true;
+  notice.append(message, settings, retry);
+  controls.append(notice, ball);
+  shadow.append(controls);
+  document.documentElement.append(host);
+  labelButton();
+
+  function labelButton() {
+    const active = mode !== 'original' || starting;
+    const label = active ? '显示原文' : '翻译此页';
+    ball.setAttribute('aria-label', label);
+    ball.setAttribute('aria-pressed', String(active));
+    ball.title = label;
+  }
+
+  function report(text, {configure = false, retryable = false, brief = false} = {}) {
+    clearTimeout(hideTimer);
+    status = text;
+    message.textContent = text;
+    settings.hidden = !configure;
+    retry.hidden = !retryable;
+    notice.hidden = !text;
+    if (brief) hideTimer = setTimeout(() => { notice.hidden = true; }, 2500);
+  }
+
+  function route() {
+    return location.origin + location.pathname + location.search;
+  }
+
+  function state() {
+    return {mode, provider, requests, status};
+  }
+
+  function cancel() {
+    if (!activeRun) return;
+    const runId = activeRun;
+    activeRun = null;
+    chrome.runtime.sendMessage({type:'cancel', runId}).catch(() => {});
+  }
+
+  function original() {
+    ++generation;
+    cancel();
+    starting = false;
+    mode = 'original';
+    records.forEach(jimmyReading.restore);
+    records = [];
+    scope = null;
+    labelButton();
+    report('正在显示原文', {brief:true});
+  }
+
+  function resetCache() {
+    original();
+    cache = new WeakMap();
+    requests = 0;
+  }
+
+  function checkDocument() {
+    const next = route();
+    if (address !== next || (scope && !scope.isConnected)) {
+      resetCache();
+      address = next;
+    }
+  }
+
+  function progress() {
+    const completed = records.filter(record => record.complete).length;
+    return '已译 ' + completed + '/' + records.length + ' 段';
+  }
+
+  function accept(batch, results) {
+    for (const unit of batch) {
+      const match = results.filter(result => result?.id === unit.id);
+      if (match.length !== 1 || !jimmyReading.matches(unit.record)) continue;
+      const texts = match[0].texts;
+      if (!Array.isArray(texts) || texts.length !== unit.parts.length ||
+          !texts.every(text => typeof text === 'string' && text.trim())) continue;
+      unit.parts.forEach((part, i) => { part.translation = texts[i]; });
+      unit.done = true;
+      if (unit.record.units.every(piece => piece.done)) {
+        unit.record.complete = true;
+        jimmyReading.render(unit.record, mode);
+      }
+    }
+  }
+
+  async function translate() {
+    const token = ++generation;
+    const runId = documentId + '-' + token;
+    activeRun = runId;
+    report(progress());
+    let failure = null;
+    let retryAfterSeconds;
+    try {
+      for (const group of jimmyReading.batches(records, provider === 'demo' ? 2 : 8)) {
+        checkDocument();
+        if (generation !== token) return;
+        const batch = group.filter(unit => jimmyReading.matches(unit.record));
+        if (!batch.length) continue;
+        ++requests;
+        const response = await chrome.runtime.sendMessage({
+          type:'translate', provider, revision, runId,
+          segments: batch.map(unit => ({id:unit.id, texts:unit.parts.map(part => part.text)})),
+        });
+        checkDocument();
+        if (generation !== token) return;
+        if (response?.error && response.error !== 'format') {
+          failure = response.error;
+          retryAfterSeconds = response.retryAfterSeconds;
+          break;
+        }
+        if (Array.isArray(response?.segments)) accept(batch, response.segments);
+        report(progress());
+      }
+    } catch {
+      failure = 'network';
+    } finally {
+      if (activeRun === runId) activeRun = null;
+    }
+    if (token !== generation) return;
+    if (failure === 'changed') {
+      resetCache();
+      report(errors.changed, {brief:true});
+      return;
+    }
+    if (failure) {
+      const configure = ['missing-key','auth','disabled','config'].includes(failure);
+      const wait = failure === 'rate-limit' && Number.isSafeInteger(retryAfterSeconds)
+        ? '（建议等待 ' + retryAfterSeconds + ' 秒）' : '';
+      report((errors[failure] || errors.service) + wait, {configure, retryable:true});
+    } else if (records.some(record => !record.complete)) {
+      if (provider === 'demo') report(progress() + '，其余保留原文（样例词表未覆盖）');
+      else report(progress() + '。' + errors.format, {retryable:true});
+    } else {
+      report(progress(), {brief:true});
+    }
+  }
+
+  function applyConfig(config) {
+    const currentProvider = config.provider || 'demo';
+    const currentRevision = config.revision ?? 0;
+    if (revision !== null && (currentRevision !== revision || currentProvider !== provider)) {
+      cache = new WeakMap();
+      requests = 0;
+    }
+    provider = currentProvider;
+    revision = currentRevision;
+  }
+
+  async function show(requested) {
+    checkDocument();
+    if (requested === 'original') {
+      original();
+      return state();
+    }
+    if (mode !== 'original') {
+      if (requested && requested !== mode) {
+        mode = requested;
+        records.forEach(record => jimmyReading.render(record, mode));
+        await chrome.runtime.sendMessage({type:'setPreferred', mode});
+      }
+      return state();
+    }
+    const token = ++generation;
+    starting = true;
+    labelButton();
+    try {
+      const config = await chrome.runtime.sendMessage({type:'getSettings'});
+      checkDocument();
+      if (token !== generation) return state();
+      starting = false;
+      if (!config || config.error) throw new Error('Settings unavailable');
+      applyConfig(config);
+      if (provider === 'demo' ? !config.enabled : !config.hasKey) {
+        labelButton();
+        report(errors[provider === 'demo' ? 'disabled' : 'missing-key'], {configure:true});
+        return state();
+      }
+      mode = requested || (config.preferred === 'chinese' ? 'chinese' : 'bilingual');
+      labelButton();
+      ({records, scope} = jimmyReading.gather(cache, config.includeInterface === true));
+      if (requested) {
+        await chrome.runtime.sendMessage({type:'setPreferred', mode:requested});
+        if (generation !== token) return state();
+      }
+      if (!records.length) {
+        original();
+        report('未找到可翻译的英文正文', {brief:true});
+      } else {
+        for (const record of records) if (record.complete) jimmyReading.render(record, mode);
+        void translate();
+      }
+    } catch {
+      if (token === generation) {
+        original();
+        report('扩展连接已断开，请刷新页面');
+      }
+    }
+    return state();
+  }
+
+  ball.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (starting || mode !== 'original') original();
+    else void show();
+  });
+  settings.addEventListener('click', event => {
+    if (event.isTrusted) chrome.runtime.sendMessage({type:'openSettings'}).catch(() => report('请从扩展菜单进入设置'));
+  });
+  retry.addEventListener('click', event => {
+    if (!event.isTrusted || activeRun || mode === 'original') return;
+    checkDocument();
+    if (mode === 'original') return;
+    // A site may replace the source while a request is in flight. Refresh only
+    // the original selection, keeping successful IDs and completed long chunks.
+    records = records.map(record => jimmyReading.refresh(record, cache)).filter(Boolean);
+    void translate();
+  });
+
+  async function syncProvider(expectedGeneration) {
+    try {
+      const config = await chrome.runtime.sendMessage({type:'getSettings'});
+      if (generation === expectedGeneration && config && !config.error) applyConfig(config);
+    } catch { /* Chrome may have reloaded the extension while this tab was idle. */ }
+  }
+
+  chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+    if (sender.id !== chrome.runtime.id) return;
+    checkDocument();
+    if (msg?.type === 'pageState') reply(state());
+    if (msg?.type === 'configChanged' && msg.revision !== revision) {
+      resetCache();
+      revision = msg.revision;
+      report(errors.changed, {brief:true});
+      void syncProvider(generation);
+      reply(state());
+    }
+    if (msg?.type === 'setMode' && ['original', 'bilingual', 'chinese'].includes(msg.mode)) {
+      show(msg.mode).then(reply, () => reply(state()));
+      return true;
+    }
+  });
+  window.addEventListener('popstate', checkDocument);
+  window.navigation?.addEventListener('currententrychange', checkDocument);
+  window.addEventListener('pagehide', original);
+  void syncProvider(generation);
+})();

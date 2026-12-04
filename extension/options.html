@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>翻译设置 · jimmytranslate</title>
+  <link rel="stylesheet" href="ui.css">
+  <script defer src="options.js"></script>
+</head>
+<body class="settings">
+  <main>
+    <header class="masthead"><span class="mark" aria-hidden="true">译</span><strong>jimmytranslate</strong></header>
+    <h1>翻译设置</h1>
+    <section class="panel" aria-labelledby="deepseek-title">
+      <h2 id="deepseek-title">DeepSeek 官方翻译</h2>
+      <p class="explanation">点击网页上的「译」后，扩展会把待译正文发送到 api.deepseek.com。费用由你的 DeepSeek 账户承担。</p>
+      <form id="key-form">
+        <label for="api-key">API Key</label>
+        <input id="api-key" type="password" maxlength="512" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="输入你的 DeepSeek API Key" aria-describedby="key-note" disabled>
+        <p id="key-note" class="footnote">Key 保存在此 Chrome 配置中，保存后不会回显。</p>
+        <div class="key-actions">
+          <button id="save-key" class="primary" type="submit" disabled>保存并使用 DeepSeek</button>
+          <button id="clear-key" type="button" hidden>清除 Key</button>
+        </div>
+      </form>
+    </section>
+    <section class="panel" aria-labelledby="range-heading">
+      <h2 id="range-heading">翻译范围</h2>
+      <label class="switch-row">
+        <span>同时翻译导航、页脚和按钮</span>
+        <input id="include-interface" type="checkbox" disabled aria-describedby="range-description">
+      </label>
+      <p id="range-description" class="explanation">表头默认随正文翻译。更改范围后，回到网页点「译」即可应用。</p>
+    </section>
+    <section class="panel">
+      <label class="switch-row">
+        <span>启用本地演示</span>
+        <input id="enabled" type="checkbox" disabled aria-describedby="description">
+      </label>
+      <p id="description">使用六段预置译文练习切换和还原。演示期间不会调用 DeepSeek。</p>
+      <a class="sample-link" href="http://127.0.0.1:41735/" target="_blank" rel="noopener">打开本机样例页 <span aria-hidden="true">↗</span></a>
+    </section>
+    <p id="feedback" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

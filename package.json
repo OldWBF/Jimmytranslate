@@ -1,0 +1,11 @@
+{
+  "name": "jimmytranslate",
+  "version": "0.2.1",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/provider.test.mjs && node tests/reading.mjs && node tests/acceptance.mjs && node tests/live-acceptance.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.60.0"
+  }
+}

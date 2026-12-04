@@ -1,0 +1,116 @@
+{
+  "extensionVersion": "0.1.0",
+  "browser": "Chrome/148.0.7778.96",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36",
+  "runAt": "2026-12-04T07:08:07.652Z",
+  "profile": "fresh temporary profile",
+  "popup": "chrome.action.openPopup, native toolbar target, CDP mouse input",
+  "checks": [
+    "A01 local install and demo setting",
+    "A02 six bilingual blocks",
+    "A03 three modes and zero new calls on cache hits",
+    "A04 confirmed late response after restore"
+  ],
+  "fullRead": [
+    {
+      "phase": "sent",
+      "ids": [
+        "p1",
+        "p2"
+      ],
+      "at": 285
+    },
+    {
+      "phase": "returned",
+      "ids": [
+        "p1",
+        "p2"
+      ],
+      "returnedSegments": 2,
+      "at": 1886
+    },
+    {
+      "phase": "sent",
+      "ids": [
+        "p3",
+        "p4"
+      ],
+      "at": 1890
+    },
+    {
+      "phase": "returned",
+      "ids": [
+        "p3",
+        "p4"
+      ],
+      "returnedSegments": 2,
+      "at": 3485
+    },
+    {
+      "phase": "sent",
+      "ids": [
+        "p5",
+        "p6"
+      ],
+      "at": 3487
+    },
+    {
+      "phase": "returned",
+      "ids": [
+        "p5",
+        "p6"
+      ],
+      "returnedSegments": 2,
+      "at": 5060
+    }
+  ],
+  "withdrawal": {
+    "events": [
+      {
+        "phase": "sent",
+        "ids": [
+          "p1",
+          "p2"
+        ],
+        "at": 90
+      },
+      {
+        "phase": "returned",
+        "ids": [
+          "p1",
+          "p2"
+        ],
+        "returnedSegments": 2,
+        "at": 1688
+      },
+      {
+        "phase": "sent",
+        "ids": [
+          "p3",
+          "p4"
+        ],
+        "at": 1691
+      },
+      {
+        "phase": "returned",
+        "ids": [
+          "p3",
+          "p4"
+        ],
+        "returnedSegments": 2,
+        "at": 3291
+      }
+    ],
+    "originalRestoredAt": 1756,
+    "finalText": [
+      "Update guide",
+      "The update may take up to 10 minutes.",
+      "Before you begin",
+      "Keep your device connected.",
+      "Do not disconnect the cable.",
+      "Read the release notes."
+    ]
+  },
+  "offsiteRequests": [],
+  "pageErrors": []
+}
