@@ -115,3 +115,6 @@ footer b { color: var(--ink); font-variant-numeric: tabular-nums; }
 #model-fields label { display: block; min-height: 0; padding: 0; }
 #model-fields label:hover { background: none; }
 #model-host { overflow-wrap: anywhere; }
+
+.floating-preference { display:flex; align-items:center; gap:.4rem; margin:0 0 .85rem; }
+.floating-preference input { accent-color:#bd3a12; }

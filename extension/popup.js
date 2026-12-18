@@ -1,3 +1,4 @@
+const floatingToggle = document.querySelector("#show-floating-ball");
 const modes = document.querySelector("#modes");
 const requests = document.querySelector("#requests");
 const feedback = document.querySelector("#feedback");
@@ -15,9 +16,12 @@ function render(state) {
   const status = typeof state.status === "string" ? state.status : "";
   if (feedback.textContent !== status) feedback.textContent = status;
   modes.disabled = false;
+  floatingToggle.disabled = typeof state.floatingVisible !== "boolean";
+  floatingToggle.checked = state.floatingVisible === true;
 }
 
 function unavailable() {
+  floatingToggle.disabled = true;
   modes.disabled = true;
   requests.textContent = "—";
   feedback.textContent = "此页无法使用翻译。请打开普通网页，检查站点权限并刷新页面。";
@@ -40,6 +44,21 @@ modes.addEventListener("change", async event => {
   try {
     const state = await chrome.tabs.sendMessage(tabId, { type: "setMode", mode: event.target.value });
     render(state);
+  } catch {
+    unavailable();
+  } finally {
+    changing = false;
+  }
+});
+
+floatingToggle.addEventListener("change", async () => {
+  revision++;
+  changing = true;
+  floatingToggle.disabled = true;
+  try {
+    const state = await chrome.tabs.sendMessage(tabId, {type:"setFloatingVisibility", visible:floatingToggle.checked});
+    render(state);
+    if (state.floatingSaveFailed) feedback.textContent = "已在当前页应用，网站偏好未保存。";
   } catch {
     unavailable();
   } finally {

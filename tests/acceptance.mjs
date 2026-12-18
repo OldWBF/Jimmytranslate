@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
 const extension = fileURLToPath(new URL('../extension/', import.meta.url));
-const evidence = fileURLToPath(new URL('../output/playwright/v2.2/demo/', import.meta.url));
+const evidence = fileURLToPath(new URL('../output/playwright/v0.5.0/', import.meta.url));
 assert.ok(existsSync(join(extension, 'manifest.json')), 'A01: 可直接安装的目录缺少 manifest.json');
 const fixture = await readFile(new URL('./fixtures/index.html', import.meta.url));
 const server = createServer((request, response) => {
@@ -115,8 +115,11 @@ async function openToolbar(context, page, worker, url) {
   return {
     value,
     async choose(mode) {
+      return this.chooseControl('input[value="' + mode + '"]');
+    },
+    async chooseControl(selector) {
       const point = await value(`(() => {
-        const input = document.querySelector('input[value="' + ${JSON.stringify(mode)} + '"]');
+        const input = document.querySelector(${JSON.stringify(selector)});
         const rect = input.getBoundingClientRect();
         return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
       })()`);
@@ -176,6 +179,45 @@ try {
     value => value === true, '设置未保存');
   await options.close();
   await page.bringToFront();
+  const initialBall = await start.boundingBox();
+  await page.mouse.move(initialBall.x + initialBall.width / 2, initialBall.y + initialBall.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(initialBall.x - 220, initialBall.y + 140, {steps:12});
+  await page.mouse.up();
+  const movedBall = await start.boundingBox();
+  assert.ok(movedBall.x < initialBall.x - 150 && movedBall.y > initialBall.y + 90, '拖动应改变悬浮球的位置');
+  assert.deepEqual(batches, [], '拖动不能触发翻译');
+
+  const closeBall = page.getByRole('button', {name:'关闭悬浮球'});
+  await closeBall.focus();
+  await closeBall.press('Enter');
+  await start.waitFor({state:'hidden'});
+  const reopenedPage = await context.newPage();
+  await reopenedPage.goto(origin);
+  await reopenedPage.getByRole('button',{name:'翻译此页'}).waitFor({state:'hidden'});
+  await page.bringToFront();
+  const floatingMenu = await openToolbar(context, page, worker, extensionUrl + manifest.action.default_popup);
+  await until(() => floatingMenu.value('document.querySelector("#show-floating-ball")?.checked'), checked => checked === false,
+    '工具栏应显示悬浮球已关闭');
+  await floatingMenu.chooseControl('#show-floating-ball');
+  await start.waitFor();
+  const restoredBall = await start.boundingBox();
+  assert.ok(Math.abs(restoredBall.x - movedBall.x) <= 1 && Math.abs(restoredBall.y - movedBall.y) <= 1,
+    '重新显示应保留拖动位置');
+  await floatingMenu.close();
+  await reopenedPage.reload();
+  await reopenedPage.getByRole('button', {name:'翻译此页'}).waitFor();
+  const persistedBall = await reopenedPage.getByRole('button', {name:'翻译此页'}).boundingBox();
+  assert.ok(Math.abs(persistedBall.x - restoredBall.x) <= 1 && Math.abs(persistedBall.y - restoredBall.y) <= 1,
+    '重新加载页面应保留拖动位置');
+  await reopenedPage.setViewportSize({width:380,height:310});
+  await until(() => reopenedPage.getByRole('button', {name:'翻译此页'}).boundingBox(),
+    box => box && box.x >= 0 && box.y >= 0 && box.x + box.width <= 380 && box.y + box.height <= 310,
+    '缩放窗口后悬浮球应留在可见范围');
+  await reopenedPage.close();
+  await page.bringToFront();
+  assert.deepEqual(batches, [], '关闭和恢复悬浮球不应产生翻译请求');
+  console.log('PASS 浮球拖动、关闭、工具栏恢复、刷新保留位置、窗口缩小时可见');
   await start.evaluate(button => button.click());
   assert.deepEqual(batches, []);
   await page.locator('#reading-note').fill('保留我的备注');

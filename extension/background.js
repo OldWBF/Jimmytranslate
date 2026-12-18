@@ -232,12 +232,36 @@ async function testModel(message) {
   }
 }
 
+async function floatingBallPreference(message, senderUrl) {
+  await protectedStorage;
+  const site = new URL(senderUrl).origin;
+  const positionKey = "floatingBallPosition:" + site;
+  const visibleKey = "floatingBallVisible:" + site;
+  if (message.type === "getFloatingBall") {
+    const saved = await chrome.storage.local.get([positionKey, visibleKey]);
+    return {position:saved[positionKey] ?? null, visible:saved[visibleKey] !== false};
+  }
+  if (typeof message.visible === "boolean") {
+    await chrome.storage.local.set({[visibleKey]:message.visible});
+    return {ok:true};
+  }
+  const {x, y} = message.position ?? {};
+  if ([x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 100000)) {
+    await chrome.storage.local.set({[positionKey]:{x,y}});
+    return {ok:true};
+  }
+  return {error:"config"};
+}
+
 async function handle(message, sender) {
   const topPage = sender.frameId === 0 && sender.tab?.id != null && /^https?:\/\//.test(sender.url || "");
   const scope = JSON.stringify([sender.tab?.id, sender.documentId ?? sender.url]);
   const isOptions = sender.url === chrome.runtime.getURL("options.html");
   const isPopup = sender.url === chrome.runtime.getURL("popup.html");
   switch (message.type) {
+    case "getFloatingBall": case "setFloatingBall":
+      if (topPage) return floatingBallPreference(message, sender.url);
+      break;
     case "getSettings":
       await configurationWrite;
       return publicSettings(await readConfig());

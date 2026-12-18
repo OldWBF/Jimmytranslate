@@ -38,14 +38,28 @@
   const shadow = host.attachShadow({mode: 'open'});
   const styles = new CSSStyleSheet();
   styles.replaceSync(`
-    .controls {display:flex;align-items:center;gap:8px;font:14px/1.5 "Inter","PingFang SC",system-ui,sans-serif}
+    .controls {position:relative;display:block;width:46px;height:46px;font:14px/1.5 "Inter","PingFang SC",system-ui,sans-serif}
     button {font:inherit;cursor:pointer}
     button:focus-visible {outline:3px solid #ee9a38;outline-offset:3px}
-    .ball {border:1px solid #c1e9d8;border-radius:50%;width:46px;height:46px;display:grid;place-items:center;
-      background:#185943;color:white;box-shadow:0 3px 12px #163c362b;font-size:20px;font-weight:650}
-    .ball:hover {background:#0b4533}
-    .notice {display:flex;align-items:center;gap:8px;max-width:min(65vw,330px);border:1px solid #cbd9d1;border-radius:10px;
-      padding:7px 12px;color:#173c31;background:#fff;box-shadow:0 2px 9px #163c3617}
+    .ball {position:relative;display:grid;place-items:center;width:46px;height:46px;padding:0;
+      border:1px solid #ffcb89;border-radius:50%;background:linear-gradient(145deg,#f79c38,#bd3a12 83%);
+      box-shadow:inset 0 1px 1px #fff5db99,0 3px 12px #7c2c164d;color:#fff9ed;
+      cursor:grab;touch-action:none;user-select:none}
+    .ball:hover {filter:brightness(1.08)}
+    .ball[data-dragging] {cursor:grabbing}
+    .ball .glyph {font:700 24px/1 "Songti SC","Noto Serif CJK SC",serif;
+      text-shadow:0 1px 1px #76280c99;transform:rotate(-9deg) translate(-1px,1px);pointer-events:none}
+    .ball .glint {position:absolute;right:7px;top:6px;font:11px/1 system-ui;pointer-events:none}
+    .close {position:absolute;top:-7px;right:-7px;display:grid;place-items:center;padding:0;
+      width:21px;height:21px;border:1px solid #e9bc9a;border-radius:50%;background:#fff8ed;
+      color:#743314;box-shadow:0 1px 4px #63240d30;font:16px/1 system-ui}
+    .close:hover {background:#ffe1c3}
+    .notice {position:absolute;top:0;right:calc(100% + 8px);display:flex;align-items:center;gap:8px;
+      width:max-content;max-width:min(var(--notice-space,65vw),330px);box-sizing:border-box;
+      border:1px solid #cbd9d1;border-radius:10px;padding:7px 12px;color:#173c31;
+      background:#fff;box-shadow:0 2px 9px #163c3617;overflow-wrap:anywhere}
+    .controls[data-notice-right] .notice {right:auto;left:calc(100% + 8px)}
+    .controls[data-notice-above] .notice {top:auto;bottom:0}
     .settings {white-space:nowrap;color:#15563e;border:0;border-bottom:1px solid currentColor;background:none;padding:0}
     [hidden] {display:none!important}
   `);
@@ -65,14 +79,35 @@
   const ball = document.createElement('button');
   ball.type = 'button';
   ball.className = 'ball';
-  ball.textContent = '译';
+  const glyph = document.createElement('span');
+  glyph.className = 'glyph';
+  glyph.textContent = '譯';
+  glyph.setAttribute('aria-hidden', 'true');
+  const glint = document.createElement('span');
+  glint.className = 'glint';
+  glint.textContent = '✦';
+  glint.setAttribute('aria-hidden', 'true');
+  ball.append(glyph, glint);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'close';
+  close.textContent = '×';
+  close.setAttribute('aria-label', '关闭悬浮球');
+  close.title = '关闭悬浮球';
+  let position = null;
+  let movedLocally = false;
+  let visibilityChangedLocally = false;
+  let floatingReady = false;
+  let drag = null;
+  let suppressClick = false;
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className = 'settings';
   retry.textContent = '重试未完成';
   retry.hidden = true;
   notice.append(message, settings, retry);
-  controls.append(notice, ball);
+  controls.append(notice, ball, close);
+  controls.hidden = true;
   shadow.append(controls);
   document.documentElement.append(host);
   labelButton();
@@ -82,7 +117,7 @@
     const label = active ? '显示原文' : '翻译此页';
     ball.setAttribute('aria-label', label);
     ball.setAttribute('aria-pressed', String(active));
-    ball.title = label;
+    ball.title = label + '（可拖动）';
   }
 
   function report(text, {configure = false, retryable = false, brief = false} = {}) {
@@ -100,7 +135,7 @@
   }
 
   function state() {
-    return {mode, provider, requests, status};
+    return {mode, provider, requests, status, floatingVisible: floatingReady ? !controls.hidden : null};
   }
 
   function cancel() {
@@ -319,8 +354,81 @@
     return state();
   }
 
+  function placeFloatingBall() {
+    const size = 46;
+    const margin = 10;
+    const clamp = (value, viewport) => Math.max(margin, Math.min(value, viewport - size - margin));
+    const x = clamp(position?.x ?? innerWidth - size - 16, innerWidth);
+    const y = clamp(position?.y ?? innerHeight * 0.44, innerHeight);
+    host.style.setProperty('right', 'auto', 'important');
+    host.style.setProperty('left', x + 'px', 'important');
+    host.style.setProperty('top', y + 'px', 'important');
+    const rightSpace = innerWidth - x - size;
+    controls.toggleAttribute('data-notice-right', rightSpace > x);
+    controls.toggleAttribute('data-notice-above', y > innerHeight * 0.65);
+    controls.style.setProperty('--notice-space', Math.max(0, Math.max(rightSpace, x) - 16) + 'px');
+  }
+
+  async function setFloatingVisible(visible) {
+    visibilityChangedLocally = true;
+    floatingReady = true;
+    controls.hidden = !visible;
+    const saved = await chrome.runtime.sendMessage({type:'setFloatingBall', visible}).catch(() => null);
+    return {...state(), floatingSaveFailed: saved?.ok !== true};
+  }
+
+  async function restoreFloatingBall() {
+    let saved;
+    try { saved = await chrome.runtime.sendMessage({type:'getFloatingBall'}); } catch { /* Use defaults. */ }
+    if (!movedLocally) position = saved?.position ?? null;
+    if (!visibilityChangedLocally) controls.hidden = saved?.visible === false;
+    floatingReady = true;
+    placeFloatingBall();
+  }
+
+  ball.addEventListener('pointerdown', event => {
+    if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
+    suppressClick = false;
+    const bounds = ball.getBoundingClientRect();
+    drag = {id:event.pointerId, x:event.clientX, y:event.clientY, left:bounds.left, top:bounds.top};
+  });
+  window.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!suppressClick && Math.hypot(dx, dy) < 6) return;
+    if (!suppressClick) {
+      suppressClick = true;
+      movedLocally = true;
+      ball.setPointerCapture(event.pointerId);
+      ball.setAttribute('data-dragging', '');
+    }
+    position = {x:drag.left + dx, y:drag.top + dy};
+    placeFloatingBall();
+  });
+  function finishDrag(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    ball.removeAttribute('data-dragging');
+    if (!suppressClick) return;
+    const bounds = ball.getBoundingClientRect();
+    position = {x:bounds.left, y:bounds.top};
+    chrome.runtime.sendMessage({type:'setFloatingBall', position}).catch(() => {});
+  }
+  window.addEventListener('pointerup', finishDrag);
+  window.addEventListener('pointercancel', finishDrag);
+  window.addEventListener('blur', () => {
+    drag = null;
+    ball.removeAttribute('data-dragging');
+  });
+  window.addEventListener('resize', placeFloatingBall);
+  close.addEventListener('click', event => {
+    if (event.isTrusted) void setFloatingVisible(false);
+  });
+  void restoreFloatingBall();
+
   ball.addEventListener('click', event => {
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || (suppressClick && event.detail > 0)) return;
     if (starting || mode !== 'original') original();
     else void show();
   });
@@ -348,6 +456,10 @@
     if (sender.id !== chrome.runtime.id) return;
     checkDocument();
     if (msg?.type === 'pageState') reply(state());
+    if (msg?.type === 'setFloatingVisibility' && typeof msg.visible === 'boolean') {
+      setFloatingVisible(msg.visible).then(reply);
+      return true;
+    }
     if (msg?.type === 'configChanged' && msg.revision !== revision) {
       resetCache();
       revision = msg.revision;

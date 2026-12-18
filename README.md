@@ -1,14 +1,18 @@
 # jimmytranslate
 
-**0.4.0 · 行业专家翻译与自定义模型。** 网页上点击「译」可逐段查看英中对照，再点一次可恢复原文。工具栏支持英中对照、仅中文、仅英文三种显示方式。
+**0.5.0 · 可拖动的翻译悬浮球。** 网页上点击「译」可逐段查看英中对照，再点一次可恢复原文。工具栏支持英中对照、仅中文、仅英文三种显示方式。
 
 ## 三步安装
 
-1. 下载并解压安装包。把解压出来的文件夹放到一个以后不会移动的位置。安装只需要桌面版 Chrome。[下载 jimmytranslate 0.4.0](https://github.com/OldWBF/Jimmytranslate/releases/download/v0.4.0/jimmytranslate-0.4.0.zip)
+1. 下载并解压安装包。把解压出来的文件夹放到一个以后不会移动的位置。安装只需要桌面版 Chrome。[下载 jimmytranslate 0.5.0](https://github.com/OldWBF/Jimmytranslate/releases/download/v0.5.0/jimmytranslate-0.5.0.zip)
 2. 在 Chrome 地址栏输入 `chrome://extensions`。打开右上角的「开发者模式」，点「加载未打包的扩展程序」，选择解压后 **直接包含 `manifest.json`** 的 `extension` 文件夹。
 3. 从 Chrome 工具栏的拼图菜单打开 **jimmytranslate → 设置**，保存自己的模型配置。刷新英文网页后点右侧「译」。再点一次可恢复原文。
 
 **已安装的用户**可以把新包内 `extension` 的文件更新到原安装目录，再到扩展管理页点「重新加载」。用同一个目录有助于保留原来的浏览器配置和 Key。若使用 Git，也可以下载仓库源码并加载其中的 `extension`。
+
+## 移动或关闭悬浮球
+
+按住橙色「譯」拖到想要的位置，扩展会按网站记住位置。点右上角的「×」可隐藏该网站的悬浮球。需要时，在 Chrome 工具栏打开 jimmytranslate，勾选「显示悬浮球」。已显示的译文可继续阅读，也可以在工具栏切回原文。
 
 ## 配置与切换模型
 
